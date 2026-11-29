@@ -13,8 +13,8 @@ android {
         applicationId = "com.usumfactory"
         minSdk = 24
         targetSdk = 34
-        versionCode = 37
-        versionName = "3.16"
+        versionCode = 38
+        versionName = "3.17"
     }
 
     buildTypes {

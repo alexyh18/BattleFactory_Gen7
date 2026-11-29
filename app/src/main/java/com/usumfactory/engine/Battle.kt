@@ -1095,11 +1095,15 @@ class Battle(
         }
         val mtype = moveType(m, move)
         if (absorbed(m, t, move, mtype)) return
-        // Type immunity applies to status moves too: an Electric status move (Thunder Wave) has no
-        // effect on a Ground-type, Poison status (Toxic) no effect on Steel, etc. Damaging moves get
-        // this via the eff==0 check inside attack(); status moves need it here.
-        if (move.isStatus && effectiveness(mtype, m, t) == 0) {
-            msg("${nm(t)}에게는 효과가 없는 것 같다…"); return
+        // Type immunity for status moves. Only the "grounding" immunities carry over to status moves —
+        // an Electric status move (Thunder Wave) has no effect on a Ground-type, and a Ground status
+        // move can't hit a Flying/Levitate target. The Ghost↔Normal and Normal→Ghost chart zeroes do
+        // NOT block status moves (e.g. Confuse Ray, a Ghost move, still confuses Normal-types), so this
+        // is deliberately narrower than the full damage-type chart used for damaging moves.
+        if (move.isStatus) {
+            val statusImmune = (mtype == Types.ELECTRIC && t.hasType(Types.GROUND)) ||
+                (mtype == Types.GROUND && effectiveness(mtype, m, t) == 0)
+            if (statusImmune) { msg("${nm(t)}에게는 효과가 없는 것 같다…"); return }
         }
         // Gen 7: Sheer Cold (절대영도) has no effect on Ice-type Pokémon, regardless of the accuracy roll.
         if (move.key == "sheer_cold" && t.hasType(Types.ICE)) {
@@ -1930,16 +1934,20 @@ class Battle(
         val behindSub = t.substituteHp > 0 && !move.has("BYPASS_SUBSTITUTE") && !move.has("SOUND")
         val subBlocks = behindSub && e !in setOf("FORCE_SWITCH", "DISABLE", "ENCORE", "TAUNT", "TORMENT", "FORESIGHT", "INFATUATE", "PREVENT_ESCAPE", "DECREASE_LAST_MOVE_PP", "SWITCH_HELD_ITEMS", "SUPRESS_ABILITY", "AVERAGE_HP", "COPY_STAT_CHANGES", "ALL_FAINT_3_TURNS")
         if (subBlocks) { msg("하지만 실패했다!"); return }
-        // type immunity applies to Thunder Wave (Electric vs Ground) and similar typed status moves
-        if (e == "STATUS_PARALYZE" && move.key == "thunder_wave" && effectiveness(move.type, m, t) == 0) {
-            msg("${nm(t)}에게는 효과가 없는 것 같다…"); return
-        }
         when (e) {
             "STATUS_SLEEP" -> trySetStatus(t, Status.SLEEP, m)
             "STATUS_PARALYZE" -> trySetStatus(t, Status.PARALYSIS, m)
             "STATUS_BURN" -> trySetStatus(t, Status.BURN, m)
-            "STATUS_BADLY_POISON" -> trySetStatus(t, Status.TOXIC, m)
-            "STATUS_CONFUSE" -> tryConfuse(t, m, silentFail = false)
+            "STATUS_BADLY_POISON", "STATUS_TOXIC" -> trySetStatus(t, Status.TOXIC, m)
+            "STATUS_CONFUSE", "CONFUSE" -> tryConfuse(t, m, silentFail = false)
+            // Memento: sharply lowers the foe's Attack and Sp.Atk (2 each), then the user faints.
+            "USER_FAINTS_LOWER_FOE" -> {
+                if (!t.fainted) {
+                    changeStage(t, Stat.ATK, -2, m, failMsg = true)
+                    changeStage(t, Stat.SPA, -2, m, failMsg = true)
+                }
+                if (!m.fainted) { damage(m, m.hp); faint(m) }
+            }
             "ATK_UP_2_STATUS_CONFUSION" -> {
                 changeStage(t, Stat.ATK, 2, m)
                 tryConfuse(t, m, silentFail = false)
@@ -2122,7 +2130,7 @@ class Battle(
             }
             "AUTOTOMIZE" -> changeStage(m, Stat.SPE, 2, m)
             "CRIT_UP_2" -> if (m.focusEnergy) msg("하지만 실패했다!") else { m.focusEnergy = true; msg("${nm(m)}은 힘이 넘쳐흐른다!") }
-            "DOUBLE_SPEED_3_TURNS" -> {
+            "DOUBLE_SPEED_3_TURNS", "TAILWIND" -> {
                 val s = sideOf(m)
                 if (s.tailwind > 0) msg("하지만 실패했다!") else { s.tailwind = 4; msg("${if (m.side == 0) "" else "상대 "}바람이 등 뒤에서 불기 시작했다!") }
             }
@@ -2134,7 +2142,7 @@ class Battle(
             }
             "HEAL_IN_3_TURNS" -> { m.wishTurns = 2; m.wishHp = m.maxHp / 2; msg("${nm(m)}은 소원을 빌었다!") }
             "HEAL_PULSE" -> msg("하지만 실패했다!")
-            "FAINT_AND_FULL_HEAL_NEXT_MON" -> {
+            "FAINT_AND_FULL_HEAL_NEXT_MON", "USER_FAINTS_HEAL_SWITCHIN" -> {
                 if (sideOf(m).switchTargets().isEmpty()) { msg("하지만 실패했다!"); return }
                 sideOf(m).healingWish = true
                 damage(m, m.hp); faint(m)
@@ -2248,7 +2256,7 @@ class Battle(
                 if (trickRoom > 0) { trickRoom = 0; msg("뒤틀린 시공이 원래대로 되돌아왔다!") }
                 else { trickRoom = 5; msg("${Josa.iGa(nm(m))} 시공을 뒤틀었다!") }
             }
-            "SET_SPIKES" -> {
+            "SET_SPIKES", "SPIKES" -> {
                 val s = sides[1 - m.side]
                 if (s.spikes >= 3) { msg("하지만 실패했다!"); return }
                 s.spikes++; msg(if (m.side == 0) "상대의 발밑에 압정이 뿌려졌다!" else "발밑에 압정이 뿌려졌다!")
