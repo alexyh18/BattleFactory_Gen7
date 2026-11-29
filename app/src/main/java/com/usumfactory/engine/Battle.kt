@@ -98,6 +98,23 @@ class Battle(
         "sleep_powder", "stun_spore", "poison_powder", "spore", "cotton_spore", "rage_powder", "powder",
     )
 
+    /** Binding/trapping moves: after dealing damage they trap the target for 4-5 turns (7 with Grip
+     *  Claw), chipping 1/8 of max HP each turn (1/6 with Grip Claw / Binding Band), and block switching.
+     *  The data has no flag for these, so they are identified by move key. The value is the "caught"
+     *  flavour line shown when the trap is set. */
+    private val bindMoves = mapOf(
+        "wrap" to "{t}을(를) 조여들었다!",
+        "bind" to "{t}을(를) 조여들었다!",
+        "clamp" to "{t}을(를) 입으로 꽉 물었다!",
+        "fire_spin" to "{t}을(를) 소용돌이불꽃에 가뒀다!",
+        "whirlpool" to "{t}을(를) 소용돌이에 가뒀다!",
+        "sand_tomb" to "{t}을(를) 모래지옥에 가뒀다!",
+        "magma_storm" to "{t}을(를) 마그마스톰에 가뒀다!",
+        "infestation" to "{t}을(를) 엉겨붙었다!",
+        "snap_trap" to "{t}을(를) 덫에 가뒀다!",
+        "thunder_cage" to "{t}을(를) 선더케이지에 가뒀다!",
+    )
+
     fun foe(m: BattleMon) = sides[1 - m.side].mon
     fun sideOf(m: BattleMon) = sides[m.side]
 
@@ -1817,17 +1834,16 @@ class Battle(
                 "POISON" -> trySetStatus(t, if (e == "BADLY_POISON_HIT") Status.TOXIC else Status.POISON, m, silentFail = true)
                 "CONFUSION" -> tryConfuse(t, m, silentFail = true)
                 "TRI" -> trySetStatus(t, listOf(Status.BURN, Status.FREEZE, Status.PARALYSIS)[rng.next(3)], m, silentFail = true)
-                "BIND" -> if (t.bindTurns == 0) {
-                    t.bindTurns = if (item(m) == It.GRIP_CLAW) 7 else 4 + rng.next(2)
-                    t.bindMove = move
-                    msg(when (move.key) {
-                        "wrap" -> "${Josa.eunNeun(nm(t))} ${nm(m)}에게 조여졌다!"
-                        "whirlpool" -> "${Josa.eunNeun(nm(t))} 소용돌이에 갇혔다!"
-                        "sand_tomb" -> "${Josa.eunNeun(nm(t))} 모래지옥에 갇혔다!"
-                        else -> "${Josa.eunNeun(nm(t))} 마그마의 소용돌이에 갇혔다!"
-                    })
-                }
             }
+        }
+        // Binding/trapping moves (Wrap, Fire Spin, Infestation, …): trap the target for several turns
+        // of chip damage. Identified by move key since the data carries no bind flag.
+        if (!t.fainted && t.bindTurns == 0 && move.key in bindMoves) {
+            val longer = item(m) == It.GRIP_CLAW
+            t.bindTurns = if (longer) 7 else 4 + rng.next(2)
+            t.bindMove = move
+            t.bindByGripClaw = longer || item(m) == It.BINDING_BAND
+            msg("${nm(m)}은 " + bindMoves.getValue(move.key).replace("{t}", nm(t)))
         }
         // flinch
         if (!t.fainted && !t.movedThisTurn) {
@@ -2720,7 +2736,8 @@ class Battle(
                 if (m.bindTurns == 0) msg("${Josa.eunNeun(nm(m))} ${mvName(m.bindMove!!)}에서 풀려났다!")
                 else {
                     msg("${Josa.eunNeun(nm(m))} ${mvName(m.bindMove!!)}의 데미지를 입고 있다!")
-                    damage(m, maxOf(1, m.maxHp / 16))
+                    // Gen 6+: 1/8 of max HP per turn, or 1/6 with Grip Claw / Binding Band.
+                    damage(m, maxOf(1, m.maxHp / if (m.bindByGripClaw) 6 else 8))
                     if (m.fainted) { faint(m); continue }
                 }
             }
